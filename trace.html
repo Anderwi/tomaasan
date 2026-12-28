@@ -136,6 +136,59 @@
     </div>
 
     <!-- 2. INTERAKTIVT TEGNE-/BILDELAG -->
+    <main id="gesture-area" class="fixed inset-0 z-10 flex items-center justify-center overflow-hidden">
+        <!-- Referansebildet som flyttes, zoomes og roteres -->
+        <div id="overlay-wrapper" class="hidden pointer-events-none select-none flex items-center justify-center">
+            <img
+                id="overlay-image"
+                src=""
+                alt="Referansebilde for tegning"
+                draggable="false"
+                class="max-w-[82vw] max-h-[72vh] w-auto h-auto object-contain select-none pointer-events-none"
+            />
+        </div>
+
+        <!-- Veiledning før brukeren har valgt et bilde -->
+        <div id="empty-hint" class="px-6 text-center max-w-xs pointer-events-auto">
+            <label for="file-input" class="cursor-pointer block bg-zinc-900/75 backdrop-blur-md border border-white/15 rounded-3xl p-5 shadow-2xl active:scale-95 transition">
+                <div class="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center mx-auto mb-3">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                    </svg>
+                </div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">Velg et bilde å tegne av</p>
+                <p class="text-xs text-zinc-400 leading-relaxed">Trykk her eller på «Velg bilde» nederst. Dra med én finger og klyp med to fingre for å plassere motivet.</p>
+            </label>
+        </div>
+    </main>
+
+    <!-- 3. TOAST-VARSLING (Erstatter alert()) -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200 px-4 w-full max-w-sm flex justify-center">
+        <div class="bg-zinc-900/90 backdrop-blur-md border border-white/15 text-zinc-100 text-xs font-medium px-4 py-2.5 rounded-2xl shadow-2xl text-center">
+            <span id="toast-text"></span>
+        </div>
+    </div>
+
+    <!-- 4. MODAL FOR KAMERATILLATELSE / FEILMELDING -->
+    <div id="start-modal" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="bg-zinc-900 border border-white/15 rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl space-y-4">
+            <div class="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center mx-auto">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z" />
+                </svg>
+            </div>
+            <h2 class="text-base font-bold text-zinc-100">Aktiver kamera</h2>
+            <p id="start-modal-msg" class="text-xs text-zinc-300 leading-relaxed">
+                Gi tilgang til kameraet for å se arket eller lerretet bak tegningen din.
+            </p>
+            <button id="btn-request-camera" type="button"
+                class="w-full py-3 px-4 rounded-2xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-sm active:scale-95 transition shadow-lg">
+                Start kamera
+            </button>
+        </div>
+    </div>
+
     <!-- 5. TOPPBAR (Linsevelger, Status, Blits, Skjul meny, Lås) -->
     <header id="top-bar" class="fixed top-0 inset-x-0 z-30 safe-top px-3 sm:px-5 pointer-events-none transition-opacity duration-200">
         <div class="max-w-xl mx-auto flex items-center justify-between gap-2 pt-1">
@@ -495,8 +548,26 @@
         // ==========================================
         // 1. KAMERAOPPSTART, LINSEBYTTE OG KAMERA-ZOOM
         // ==========================================
+        function waitMs(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        function stopCurrentStream() {
+            if (state.stream) {
+                state.stream.getTracks().forEach(track => track.stop());
+                state.stream = null;
+            }
+            videoEl.srcObject = null;
+        }
+
         async function startCamera(specificDeviceId = null) {
+            const hadActiveStream = Boolean(state.stream);
             stopCurrentStream();
+
+            // Gi Android Camera2 HAL (f.eks. Pixel 8) tid til å frigjøre forrige linse ved bytte
+            if (hadActiveStream) {
+                await waitMs(220);
+            }
 
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 startModal.classList.remove('hidden');
@@ -505,8 +576,8 @@
             }
 
             try {
-                let stream;
-                const videoConstraints = specificDeviceId
+                let stream = null;
+                const baseVideo = specificDeviceId
                     ? {
                         deviceId: { exact: specificDeviceId },
                         width: { ideal: 1920 },
@@ -518,30 +589,51 @@
                         height: { ideal: 1080 }
                     };
 
+                // Trinn 1: Be om zoom-kapabilitet (gir 0.5x maskinvarezoom i Chrome på Pixel 8 m.fl.)
                 try {
                     stream = await navigator.mediaDevices.getUserMedia({
                         audio: false,
-                        video: videoConstraints
+                        video: { ...baseVideo, zoom: true }
                     });
-                } catch (innerErr) {
-                    // Fallback dersom spesifikk oppløsning eller deviceId feiler
-                    stream = await navigator.mediaDevices.getUserMedia({
-                        audio: false,
-                        video: specificDeviceId ? { deviceId: { exact: specificDeviceId } } : true
-                    });
+                } catch (zoomConstraintErr) {
+                    // Trinn 2: Standard kamerakrav uten zoom-flagg (f.eks. iPad Safari)
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: baseVideo
+                        });
+                    } catch (fallbackErr) {
+                        // Trinn 3: Maksimal kompatibilitet (fall tilbake til standardkamera hvis valgt linse avvises)
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: { facingMode: { ideal: state.facingMode } }
+                        }).catch(() => navigator.mediaDevices.getUserMedia({ audio: false, video: true }));
+                    }
                 }
 
                 state.stream = stream;
                 state.torchEnabled = false;
                 updateTorchButtonStyle();
 
-                // Les aktiv linse fra videosporet
                 const track = stream.getVideoTracks()[0];
                 const settings = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
                 state.currentDeviceId = settings.deviceId || specificDeviceId || null;
                 state.isCurrentLensUltraWide = isUltraWideLabel(track?.label || '');
 
                 videoEl.srcObject = stream;
+
+                // Vent på metadata før play() for stabil oppstart i Chrome på Android og Safari på iPad
+                if (videoEl.readyState < 1) {
+                    await new Promise((resolve) => {
+                        const onLoaded = () => {
+                            videoEl.removeEventListener('loadedmetadata', onLoaded);
+                            resolve();
+                        };
+                        videoEl.addEventListener('loadedmetadata', onLoaded);
+                        setTimeout(resolve, 800);
+                    });
+                }
+
                 await videoEl.play();
                 startModal.classList.add('hidden');
 
@@ -551,8 +643,13 @@
                     cameraSelect.value = state.currentDeviceId;
                 }
 
-                // Konfigurer maskinvare-zoom eller digital zoom for valgt linse
+                // Les zoom-egenskaper både umiddelbart og etter en kort forsinkelse (Pixel Camera2 HAL rapporterer ofte etter ~200 ms)
                 setupCameraZoom(track);
+                setTimeout(() => {
+                    if (state.stream === stream) {
+                        setupCameraZoom(track);
+                    }
+                }, 250);
 
                 // Aktiver skjerm-våken-lås
                 requestWakeLock();
@@ -563,16 +660,8 @@
             }
         }
 
-        function stopCurrentStream() {
-            if (state.stream) {
-                state.stream.getTracks().forEach(track => track.stop());
-                state.stream = null;
-            }
-        }
-
         // Sett opp zoom-glidebryter og hurtigknapper basert på kameraets egenskaper
         function setupCameraZoom(track) {
-            // Nullstill eventuell tidligere digital CSS-zoom
             videoEl.style.transform = 'scale(1)';
 
             const capabilities = (track && typeof track.getCapabilities === 'function')
@@ -583,7 +672,6 @@
                 : {};
 
             if (capabilities.zoom && typeof capabilities.zoom.min === 'number' && capabilities.zoom.max > capabilities.zoom.min) {
-                // Maskinvare-zoom støttes av nettleser og kamera!
                 state.supportsHardwareZoom = true;
                 state.camZoomMin = Math.max(0.5, Number(capabilities.zoom.min.toFixed(2)));
                 state.camZoomMax = Math.min(5, Number(capabilities.zoom.max.toFixed(2)));
@@ -601,17 +689,15 @@
                     : 0.05;
                 camZoomSlider.value = initialZoom;
 
-                zoomModeBadge.textContent = state.camZoomMin <= 0.6 ? 'Optisk 0.5x+' : 'Maskinvare';
+                zoomModeBadge.textContent = state.camZoomMin <= 0.65 ? 'Optisk 0.5x+' : 'Maskinvare';
                 zoomModeBadge.className = 'text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
 
-                // Vis tips om kameravelger kun hvis linsen ikke selv kan zoome ned til < 1.0x og ikke allerede er ultravidvinkel
                 if (state.camZoomMin >= 1 && !state.isCurrentLensUltraWide && state.devices.length > 1) {
                     zoomHint.classList.remove('hidden');
                 } else {
                     zoomHint.classList.add('hidden');
                 }
             } else {
-                // Digital zoom-fallback (1.0x – 3.0x via CSS scale på video)
                 state.supportsHardwareZoom = false;
                 state.camZoomMin = 1;
                 state.camZoomMax = 3;
@@ -632,9 +718,7 @@
                 }
             }
 
-            // Vis eller tilpass 0.5x-hurtigknappen:
-            // Aktiv dersom maskinvarezoom støtter <= 0.6x ELLER vi fant en dedikert ultravidvinkel-linse
-            const canUse05Button = (state.supportsHardwareZoom && state.camZoomMin <= 0.6) || Boolean(state.ultraWideDeviceId);
+            const canUse05Button = (state.supportsHardwareZoom && state.camZoomMin <= 0.65) || Boolean(state.ultraWideDeviceId);
             btnZoom05.classList.toggle('opacity-50', !canUse05Button && !state.isCurrentLensUltraWide);
 
             updateZoomDisplay();
@@ -653,12 +737,10 @@
                             advanced: [{ zoom: clamped }]
                         });
                     } catch (err) {
-                        // Fallback til digital skalering hvis applyConstraints avvises
                         videoEl.style.transform = `scale(${Math.max(1, clamped)})`;
                     }
                 }
             } else {
-                // Jevn digital zoom på video-elementet
                 videoEl.style.transform = `scale(${clamped})`;
             }
 
@@ -666,14 +748,12 @@
         }
 
         function updateZoomDisplay() {
-            // Hvis brukeren står på den fysiske 0.5x ultravidvinkel-linsen med zoom=1.0, vis effektiv brennvidde tydelig
             const effectiveZoom = (state.isCurrentLensUltraWide && state.camZoomMin >= 1)
                 ? (state.camZoom * 0.5)
                 : state.camZoom;
 
-            camZoomValue.textContent = `${effectiveZoom.toFixed(effectiveZoom < 1 ? 1 : 1)}x`;
+            camZoomValue.textContent = `${effectiveZoom.toFixed(1)}x`;
 
-            // Marker aktiv hurtigknapp
             const activeClass = ['bg-sky-500/30', 'border', 'border-sky-400/40', 'text-sky-300'];
             const idleClass = ['bg-white/10', 'text-zinc-200'];
 
@@ -687,7 +767,7 @@
                 }
             };
 
-            setBtnActive(btnZoom05, Math.abs(effectiveZoom - 0.5) < 0.08);
+            setBtnActive(btnZoom05, Math.abs(effectiveZoom - 0.5) < 0.12);
             setBtnActive(btnZoom1, Math.abs(effectiveZoom - 1.0) < 0.08);
             setBtnActive(btnZoom2, Math.abs(effectiveZoom - 2.0) < 0.12);
         }
@@ -697,9 +777,8 @@
             applyCameraZoom(Number(e.target.value));
         });
 
-        // 0.5x hurtigknapp: Bruker maskinvare-zoom 0.5x hvis mulig, eller bytter automatisk til 0.5x ultravidvinkel-kamera!
         btnZoom05.addEventListener('click', async () => {
-            if (state.supportsHardwareZoom && state.camZoomMin <= 0.6) {
+            if (state.supportsHardwareZoom && state.camZoomMin <= 0.65) {
                 await applyCameraZoom(state.camZoomMin);
                 showToast(`Zoom satt til ${state.camZoomMin}x`);
             } else if (state.ultraWideDeviceId) {
@@ -715,7 +794,6 @@
             }
         });
 
-        // 1x hurtigknapp: Hvis vi står på fysisk 0.5x-linse uten maskinvarezoom, bytt tilbake til hovedkamera eller sett zoom
         btnZoom1.addEventListener('click', async () => {
             if (state.isCurrentLensUltraWide && state.camZoomMin >= 1 && state.mainBackDeviceId && state.mainBackDeviceId !== state.currentDeviceId) {
                 await startCamera(state.mainBackDeviceId);
@@ -725,7 +803,6 @@
             }
         });
 
-        // 2x hurtigknapp
         btnZoom2.addEventListener('click', async () => {
             if (state.isCurrentLensUltraWide && state.camZoomMin >= 1 && state.mainBackDeviceId && state.mainBackDeviceId !== state.currentDeviceId) {
                 await startCamera(state.mainBackDeviceId);
@@ -734,7 +811,6 @@
             await applyCameraZoom(target);
         });
 
-        // Manuell linsevelger i toppbaren
         cameraSelect.addEventListener('change', async (e) => {
             const chosenId = e.target.value;
             if (!chosenId) return;
@@ -747,7 +823,6 @@
             startCamera();
         });
 
-        // Rask sykling gjennom tilgjengelige kameralinser
         btnSwitchCam.addEventListener('click', async () => {
             if (state.devices.length > 1) {
                 const currentIdx = state.devices.findIndex(d => d.deviceId === state.currentDeviceId);
@@ -828,7 +903,6 @@
             }
         }
 
-        // Forny Wake Lock når man kommer tilbake til fanen/appen
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 requestWakeLock();
@@ -838,9 +912,84 @@
         // ==========================================
         // 2. BILDEVALG, GJENNOMSIKTIGHET OG FILTRE
         // ==========================================
-        // TOAST-VARSLING (Erstatter alert())
+        function applyTransform() {
+            overlayWrapper.style.opacity = state.opacity;
+            overlayWrapper.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0) scale(${state.scale}) rotate(${state.rotation}deg) scaleX(${state.flipX})`;
+        }
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+
+            if (state.currentObjectUrl) {
+                URL.revokeObjectURL(state.currentObjectUrl);
+            }
+
+            const url = URL.createObjectURL(file);
+            state.currentObjectUrl = url;
+            overlayImage.src = url;
+
+            overlayImage.onload = () => {
+                state.hasImage = true;
+                resetTransform(false);
+                overlayWrapper.classList.remove('hidden');
+                emptyHint.classList.add('hidden');
+                showToast('Bilde lastet inn – dra og klyp for å tilpasse');
+            };
+
+            fileInput.value = '';
+        });
+
+        opacitySlider.addEventListener('input', (e) => {
+            const val = Number(e.target.value);
+            state.opacity = val / 100;
+            opacityValue.textContent = `${val} %`;
+            applyTransform();
+        });
+
+        btnContrast.addEventListener('click', () => {
+            state.highContrast = !state.highContrast;
+            overlayImage.classList.toggle('high-contrast-filter', state.highContrast);
+
+            if (state.highContrast) {
+                btnContrast.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnContrast.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Høy kontrast aktivert');
+            } else {
+                btnContrast.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnContrast.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Normal visning');
+            }
+        });
+
+        btnFlip.addEventListener('click', () => {
+            state.flipX = state.flipX === 1 ? -1 : 1;
+            applyTransform();
+
+            if (state.flipX === -1) {
+                btnFlip.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnFlip.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Bildet er speilvendt');
+            } else {
+                btnFlip.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnFlip.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Speilvending av');
+            }
+        });
+
+        function resetTransform(notify = true) {
+            state.tx = 0;
+            state.ty = 0;
+            state.scale = 1;
+            state.rotation = 0;
+            applyTransform();
+            if (notify) showToast('Posisjon og størrelse nullstilt');
+        }
+
+        btnReset.addEventListener('click', () => resetTransform(true));
+
         // ==========================================
-        // LÅSEKNAPP (MED TRYKK-OG-HOLD FOR Å LÅSE OPP) OG SKJUL/VIS MENY
+        // 3. LÅSEKNAPP (TRYKK-OG-HOLD FOR Å LÅSE OPP) OG SKJUL/VIS MENY
         // ==========================================
         btnToggleUi.addEventListener('click', () => {
             state.isMenuHidden = !state.isMenuHidden;
@@ -864,7 +1013,6 @@
             showToast('Låst! Hold inne låseknappen i hjørnet for å låse opp');
         });
 
-        // Trykk-og-hold (650 ms) på hengelåsen for å hindre utilsiktet opplåsing mens man tegner
         let unlockHoldTimer = null;
         let unlockAnimFrame = null;
         let unlockStartTime = 0;
@@ -924,425 +1072,7 @@
         btnUnlock.addEventListener('mouseleave', () => cancelUnlockHold(false));
 
         // ==========================================
-        // TOUCH- OG MUSEBEVEGELSER PÅ OVERLEGGSBILDET
-        // ==========================================
-        // 1. KAMERAOPPSTART OG HÅNDTERING
-        // ==========================================
-        async function startCamera() {
-            stopCurrentStream();
-
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                startModal.classList.remove('hidden');
-                startModalMsg.textContent = 'Nettleseren støtter ikke kameratilgang, eller siden er ikke åpnet via sikker HTTPS-tilkobling (GitHub Pages bruker HTTPS automatisk).';
-                return;
-            }
-
-            try {
-                let stream;
-                try {
-                    // Forsøk valgt kamera (standard: bakkamera i høy oppløsning)
-                    stream = await navigator.mediaDevices.getUserMedia({
-                        audio: false,
-                        video: {
-                            facingMode: { ideal: state.facingMode },
-                            width: { ideal: 1920 },
-                            height: { ideal: 1080 }
-                        }
-                    });
-                } catch (innerErr) {
-                    // Fallback til hvilket som helst tilgjengelig kamera (f.eks. på laptop/enkeltkamera)
-                    stream = await navigator.mediaDevices.getUserMedia({
-                        audio: false,
-                        video: true
-                    });
-                }
-
-                state.stream = stream;
-                state.torchEnabled = false;
-                updateTorchButtonStyle();
-
-                videoEl.srcObject = stream;
-                // Sikre avspilling på iOS/iPadOS Safari
-                await videoEl.play();
-                startModal.classList.add('hidden');
-
-                // Aktiver skjerm-våken-lås
-                requestWakeLock();
-            } catch (err) {
-                console.error('Kamerafeil:', err);
-                startModal.classList.remove('hidden');
-                startModalMsg.textContent = 'Kunne ikke starte kameraet. Sjekk at du har gitt nettleseren tillatelse til å bruke kameraet, og trykk på knappen under.';
-            }
-        }
-
-        function stopCurrentStream() {
-            if (state.stream) {
-                state.stream.getTracks().forEach(track => track.stop());
-                state.stream = null;
-            }
-        }
-
-        btnRequestCamera.addEventListener('click', () => {
-            startCamera();
-        });
-
-        // Bytt mellom bakkamera og frontkamera
-        btnSwitchCam.addEventListener('click', async () => {
-            state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
-            await startCamera();
-            showToast(state.facingMode === 'environment' ? 'Bakkamera valgt' : 'Frontkamera valgt');
-        });
-
-        // ==========================================
-        // 8. LOMMELYKT / BLITS (TORCH)
-        // ==========================================
-        function updateTorchButtonStyle() {
-            if (state.torchEnabled) {
-                btnTorch.classList.add('bg-amber-400', 'text-zinc-950', 'border-amber-300');
-                btnTorch.classList.remove('bg-zinc-900/75', 'text-zinc-200', 'border-white/15');
-            } else {
-                btnTorch.classList.remove('bg-amber-400', 'text-zinc-950', 'border-amber-300');
-                btnTorch.classList.add('bg-zinc-900/75', 'text-zinc-200', 'border-white/15');
-            }
-        }
-
-        btnTorch.addEventListener('click', async () => {
-            if (!state.stream) {
-                showToast('Kameraet er ikke aktivt ennå');
-                return;
-            }
-
-            const track = state.stream.getVideoTracks()[0];
-            if (!track || typeof track.getCapabilities !== 'function') {
-                showToast('Lommelykt støttes ikke i denne nettleseren');
-                return;
-            }
-
-            const capabilities = track.getCapabilities();
-            if (!capabilities.torch) {
-                showToast('Enheten eller Safari støtter ikke styring av blits her');
-                return;
-            }
-
-            try {
-                const nextState = !state.torchEnabled;
-                await track.applyConstraints({
-                    advanced: [{ torch: nextState }]
-                });
-                state.torchEnabled = nextState;
-                updateTorchButtonStyle();
-                showToast(state.torchEnabled ? 'Lommelykt på' : 'Lommelykt av');
-            } catch (err) {
-                console.error('Feil ved bruk av lommelykt:', err);
-                showToast('Kunne ikke styre lommelykten på denne enheten');
-            }
-        });
-
-        // ==========================================
-        // 9. HOLD SKJERMEN VÅKEN (SCREEN WAKE LOCK)
-        // ==========================================
-        async function requestWakeLock() {
-            if (!('wakeLock' in navigator)) {
-                wakelockDot.className = 'w-2 h-2 rounded-full bg-zinc-500';
-                wakelockLabel.textContent = 'Auto-lås styres av enhet';
-                return;
-            }
-
-            try {
-                state.wakeLock = await navigator.wakeLock.request('screen');
-                wakelockDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-                wakelockLabel.textContent = 'Skjerm holdes våken';
-
-                state.wakeLock.addEventListener('release', () => {
-                    wakelockDot.className = 'w-2 h-2 rounded-full bg-amber-400';
-                });
-            } catch (err) {
-                wakelockDot.className = 'w-2 h-2 rounded-full bg-zinc-500';
-                wakelockLabel.textContent = 'Skjerm våken inaktiv';
-            }
-        }
-
-        // Forny Wake Lock når man kommer tilbake til fanen/appen
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') {
-                requestWakeLock();
-            }
-        });
-
-        // ==========================================
-        // 2 & 3 & 7. BILDEVALG, GJENNOMSIKTIGHET OG FILTRE
-        // ==========================================
-        function applyTransform() {
-            overlayWrapper.style.opacity = state.opacity;
-            overlayWrapper.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0) scale(${state.scale}) rotate(${state.rotation}deg) scaleX(${state.flipX})`;
-        }
-
-        fileInput.addEventListener('change', (e) => {
-            const file = e.target.files && e.target.files[0];
-            if (!file) return;
-
-            if (state.currentObjectUrl) {
-                URL.revokeObjectURL(state.currentObjectUrl);
-            }
-
-            const url = URL.createObjectURL(file);
-            state.currentObjectUrl = url;
-            overlayImage.src = url;
-
-            overlayImage.onload = () => {
-                state.hasImage = true;
-                resetTransform(false);
-                overlayWrapper.classList.remove('hidden');
-                emptyHint.classList.add('hidden');
-                showToast('Bilde lastet inn – dra og klyp for å tilpasse');
-            };
-
-            // Nullstill input slik at samme bilde kan velges på nytt ved behov
-            fileInput.value = '';
-        });
-
-        // Glidebryter for gjennomsiktighet
-        opacitySlider.addEventListener('input', (e) => {
-            const val = Number(e.target.value);
-            state.opacity = val / 100;
-            opacityValue.textContent = `${val} %`;
-            applyTransform();
-        });
-
-        // Svart-hvitt / høy kontrast
-        btnContrast.addEventListener('click', () => {
-            state.highContrast = !state.highContrast;
-            overlayImage.classList.toggle('high-contrast-filter', state.highContrast);
-
-            if (state.highContrast) {
-                btnContrast.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
-                btnContrast.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
-                showToast('Høy kontrast aktivert');
-            } else {
-                btnContrast.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
-                btnContrast.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
-                showToast('Normal visning');
-            }
-        });
-
-        // Speilvend bildet horisontalt
-        btnFlip.addEventListener('click', () => {
-            state.flipX = state.flipX === 1 ? -1 : 1;
-            applyTransform();
-
-            if (state.flipX === -1) {
-                btnFlip.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
-                btnFlip.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
-                showToast('Bildet er speilvendt');
-            } else {
-                btnFlip.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
-                btnFlip.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
-                showToast('Speilvending av');
-            }
-        });
-
-        // Nullstill posisjon, zoom og rotasjon
-        function resetTransform(notify = true) {
-            state.tx = 0;
-            state.ty = 0;
-            state.scale = 1;
-            state.rotation = 0;
-            applyTransform();
-            if (notify) showToast('Posisjon og størrelse nullstilt');
-        }
-
-        btnReset.addEventListener('click', () => resetTransform(true));
-
-        // ==========================================
-        // 5 & 6. LÅSEKNAPP OG SKJUL/VIS MENY
-        // ==========================================
-        btnToggleUi.addEventListener('click', () => {
-            state.isMenuHidden = !state.isMenuHidden;
-            if (state.isMenuHidden) {
-                bottomPanel.classList.add('translate-y-[120%]');
-                iconEyeOpen.classList.add('hidden');
-                iconEyeClosed.classList.remove('hidden');
-                showToast('Verktøylinje skjult');
-            } else {
-                bottomPanel.classList.remove('translate-y-[120%]');
-                iconEyeOpen.classList.remove('hidden');
-                iconEyeClosed.classList.add('hidden');
-            }
-        });
-
-        btnLock.addEventListener('click', () => {
-            state.isLocked = true;
-            topBar.classList.add('hidden');
-            bottomPanel.classList.add('hidden');
-            lockedPill.classList.remove('hidden');
-            showToast('Bildet er låst – klart til tegning!');
-        });
-
-        btnUnlock.addEventListener('click', () => {
-            state.isLocked = false;
-            lockedPill.classList.add('hidden');
-            topBar.classList.remove('hidden');
-            bottomPanel.classList.remove('hidden');
-            showToast('Låst opp – du kan justere bildet');
-        });
-
-        // ==========================================
         // 4. TOUCH- OG MUSEBEVEGELSER (FLYTT, ZOOM, ROTER)
         // ==========================================
         let gestureMode = 'none'; // 'none' | 'drag' | 'pinch'
-        let startX = 0;
-        let startY = 0;
-        let initialTx = 0;
-        let initialTy = 0;
-
-        let initialDistance = 1;
-        let initialAngle = 0;
-        let initialScale = 1;
-        let initialRotation = 0;
-        let initialMidX = 0;
-        let initialMidY = 0;
-
-        function getTouchDistance(t1, t2) {
-            const dx = t2.clientX - t1.clientX;
-            const dy = t2.clientY - t1.clientY;
-            return Math.hypot(dx, dy);
-        }
-
-        function getTouchAngle(t1, t2) {
-            return Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX) * (180 / Math.PI);
-        }
-
-        function getTouchMidpoint(t1, t2) {
-            return {
-                x: (t1.clientX + t2.clientX) / 2,
-                y: (t1.clientY + t2.clientY) / 2
-            };
-        }
-
-        // --- Touch-hendelser (Mobil og iPad) ---
-        gestureArea.addEventListener('touchstart', (e) => {
-            if (state.isLocked || !state.hasImage) return;
-            e.preventDefault();
-
-            if (e.touches.length === 1) {
-                gestureMode = 'drag';
-                startX = e.touches[0].clientX;
-                startY = e.touches[0].clientY;
-                initialTx = state.tx;
-                initialTy = state.ty;
-            } else if (e.touches.length >= 2) {
-                gestureMode = 'pinch';
-                const t1 = e.touches[0];
-                const t2 = e.touches[1];
-                initialDistance = Math.max(10, getTouchDistance(t1, t2));
-                initialAngle = getTouchAngle(t1, t2);
-                const mid = getTouchMidpoint(t1, t2);
-                initialMidX = mid.x;
-                initialMidY = mid.y;
-
-                initialScale = state.scale;
-                initialRotation = state.rotation;
-                initialTx = state.tx;
-                initialTy = state.ty;
-            }
-        }, { passive: false });
-
-        gestureArea.addEventListener('touchmove', (e) => {
-            if (state.isLocked || !state.hasImage) return;
-            e.preventDefault();
-
-            if (gestureMode === 'drag' && e.touches.length === 1) {
-                const dx = e.touches[0].clientX - startX;
-                const dy = e.touches[0].clientY - startY;
-                state.tx = initialTx + dx;
-                state.ty = initialTy + dy;
-                applyTransform();
-            } else if (e.touches.length >= 2) {
-                const t1 = e.touches[0];
-                const t2 = e.touches[1];
-
-                const currentDist = Math.max(10, getTouchDistance(t1, t2));
-                const currentAngle = getTouchAngle(t1, t2);
-                const currentMid = getTouchMidpoint(t1, t2);
-
-                // Beregn ny skala (mellom 0.15x og 8x)
-                const scaleFactor = currentDist / initialDistance;
-                state.scale = Math.min(8, Math.max(0.15, initialScale * scaleFactor));
-
-                // Beregn rotasjon
-                const angleDelta = currentAngle - initialAngle;
-                state.rotation = initialRotation + angleDelta;
-
-                // Tillat samtidig panorering med to fingre
-                state.tx = initialTx + (currentMid.x - initialMidX);
-                state.ty = initialTy + (currentMid.y - initialMidY);
-
-                applyTransform();
-            }
-        }, { passive: false });
-
-        gestureArea.addEventListener('touchend', (e) => {
-            if (state.isLocked || !state.hasImage) return;
-
-            // Hvis brukeren løfter én av to fingre, fortsett sømløst med én-finger-flytting
-            if (e.touches.length === 1) {
-                gestureMode = 'drag';
-                startX = e.touches[0].clientX;
-                startY = e.touches[0].clientY;
-                initialTx = state.tx;
-                initialTy = state.ty;
-            } else if (e.touches.length === 0) {
-                gestureMode = 'none';
-            }
-        });
-
-        // --- Musehendelser (For enkel testing på PC/Mac) ---
-        let isMouseDown = false;
-
-        gestureArea.addEventListener('mousedown', (e) => {
-            if (state.isLocked || !state.hasImage) return;
-            isMouseDown = true;
-            startX = e.clientX;
-            startY = e.clientY;
-            initialTx = state.tx;
-            initialTy = state.ty;
-        });
-
-        window.addEventListener('mousemove', (e) => {
-            if (!isMouseDown || state.isLocked || !state.hasImage) return;
-            state.tx = initialTx + (e.clientX - startX);
-            state.ty = initialTy + (e.clientY - startY);
-            applyTransform();
-        });
-
-        window.addEventListener('mouseup', () => {
-            isMouseDown = false;
-        });
-
-        // Musehjul på PC/Mac: Zoom (eller Shift + musehjul for å rotere)
-        gestureArea.addEventListener('wheel', (e) => {
-            if (state.isLocked || !state.hasImage) return;
-            e.preventDefault();
-            if (e.shiftKey) {
-                state.rotation += e.deltaY > 0 ? 3 : -3;
-            } else {
-                const zoomStep = e.deltaY > 0 ? 0.94 : 1.06;
-                state.scale = Math.min(8, Math.max(0.15, state.scale * zoomStep));
-            }
-            applyTransform();
-        }, { passive: false });
-
-        // Hindre Safari-spesifikke pinch-events i å zoome selve nettsiden
-        document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
-        document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
-
-        // ==========================================
-        // OPPSTART
-        // ==========================================
-        window.addEventListener('load', () => {
-            applyTransform();
-            startCamera();
-        });
-    </script>
-</body>
-</html>
+// ... existing code ... -->
