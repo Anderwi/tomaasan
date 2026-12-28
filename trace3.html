@@ -101,12 +101,6 @@
             transform-origin: center center;
         }
 
-        /* Jevn digital fallback-zoom på video der maskinvarezoom ikke finnes */
-        #camera-video {
-            will-change: transform;
-            transform-origin: center center;
-        }
-
         /* Svart-hvitt + høy kontrast-filter for tydeligere konturer */
         .high-contrast-filter {
             filter: grayscale(100%) contrast(175%) brightness(105%);
@@ -333,6 +327,8 @@
         // ==========================================
         // APPTILSTAND (STATE)
         // ==========================================
+        const isAndroid = /Android/i.test(navigator.userAgent || '');
+
         const state = {
             stream: null,
             facingMode: 'environment', // Starter med bakkamera
@@ -342,16 +338,12 @@
             isMenuHidden: false,
             hasImage: false,
             highContrast: false,
-            // Kamera-zoom og 0.5x vidvinkel-tilstand
+            // Kamera-zoom (kun innebygd maskinvare-zoom på Android for å unngå svart video-overlay)
             supportsHardwareZoom: false,
             camZoomMin: 1,
             camZoomMax: 3,
             camZoom: 1,
-            isUltraWideLens: false,
             isUncroppedFallback: false,
-            isSwitchingLens: false,
-            mainBackDeviceId: null,
-            extraBackLensIndex: 0,
             // Transformasjonsverdier for referansebildet
             tx: 0,
             ty: 0,
@@ -405,10 +397,6 @@
         const toastText = document.getElementById('toast-text');
         let toastTimer = null;
 
-        function wait(ms) {
-            return new Promise(resolve => setTimeout(resolve, ms));
-        }
-
         // ==========================================
         // TOAST-VARSLING (Erstatter alert())
         // ==========================================
@@ -424,12 +412,17 @@
         }
 
         // ==========================================
-        // 1. KAMERAOPPSTART (Identisk med verifisert kode)
+        // 1. KAMERAOPPSTART (Ren oppstart uten CSS-transform på <video>)
         // ==========================================
         async function startCamera() {
             stopCurrentStream();
-            state.isUltraWideLens = false;
-            setUncroppedMode(false);
+
+            if (state.isUncroppedFallback) {
+                setUncroppedMode(false);
+            }
+            if (videoEl.style.transform) {
+                videoEl.style.transform = '';
+            }
 
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 startModal.classList.remove('hidden');
@@ -440,47 +433,56 @@
             try {
                 let stream;
                 try {
-                    // Verifisert oppstart som fungerer stabilt på Pixel 8 og iPad
+                    // Be om valgt kamera + zoom-tilgang (slik at Chrome på Pixel 8 låser opp 0.5x–4x i hovedkameraet)
                     stream = await navigator.mediaDevices.getUserMedia({
                         audio: false,
                         video: {
                             facingMode: { ideal: state.facingMode },
                             width: { ideal: 1920 },
-                            height: { ideal: 1080 }
+                            height: { ideal: 1080 },
+                            zoom: true
                         }
                     });
-                } catch (innerErr) {
-                    stream = await navigator.mediaDevices.getUserMedia({
-                        audio: false,
-                        video: true
-                    });
+                } catch (zoomErr) {
+                    try {
+                        // Fallback helt identisk med verifisert originalkode
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: {
+                                facingMode: { ideal: state.facingMode },
+                                width: { ideal: 1920 },
+                                height: { ideal: 1080 }
+                            }
+                        });
+                    } catch (innerErr) {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: true
+                        });
+                    }
                 }
 
                 state.stream = stream;
                 state.torchEnabled = false;
                 updateTorchButtonStyle();
 
-                // Husk hoved-bakkameraets ID slik at vi kan skille det fra 0.5x-linsen senere
                 if (state.facingMode === 'environment') {
-                    const track = stream.getVideoTracks()[0];
-                    const settings = (track && typeof track.getSettings === 'function') ? track.getSettings() : {};
-                    if (settings.deviceId) {
-                        state.mainBackDeviceId = settings.deviceId;
-                    }
                     btnZoom05.classList.remove('hidden');
                 } else {
                     btnZoom05.classList.add('hidden');
                 }
 
                 videoEl.srcObject = stream;
+                // Sikre avspilling før noe annet leses fra sporet
                 await videoEl.play();
                 startModal.classList.add('hidden');
 
-                // Sett opp zoom-glidebryteren uten å røre kamerastrømmen
-                initCameraZoom(stream);
+                // Vent til videostrømmen faktisk tegnes på skjermen før zoom-grenser leses passivt
                 setTimeout(() => {
-                    if (state.stream === stream) initCameraZoom(stream, true);
-                }, 300);
+                    if (state.stream === stream) {
+                        initCameraZoom(stream);
+                    }
+                }, 400);
 
                 requestWakeLock();
             } catch (err) {
@@ -508,6 +510,13 @@
             }
         }
 
+        function getDisplayedZoom() {
+            if (state.isUncroppedFallback) {
+                return 0.5;
+            }
+            return Number(state.camZoom);
+        }
+
         function updateZoomPresetHighlights() {
             const activeClasses = ['bg-sky-500/25', 'border-sky-400/50', 'text-sky-300'];
             const inactiveClasses = ['bg-white/10', 'border-transparent', 'text-zinc-200'];
@@ -522,20 +531,10 @@
                 }
             };
 
-            const displayedZoom = getDisplayedZoom();
-            setBtnActive(btnZoom05, state.isUltraWideLens || state.isUncroppedFallback || displayedZoom < 0.85);
-            setBtnActive(btnZoom1, !state.isUltraWideLens && !state.isUncroppedFallback && displayedZoom >= 0.85 && displayedZoom < 1.6);
-            setBtnActive(btnZoom2, !state.isUltraWideLens && !state.isUncroppedFallback && displayedZoom >= 1.6);
-        }
-
-        function getDisplayedZoom() {
-            if (state.isUltraWideLens) {
-                return Number((0.5 * state.camZoom).toFixed(2));
-            }
-            if (state.isUncroppedFallback) {
-                return 0.5;
-            }
-            return Number(state.camZoom);
+            const z = getDisplayedZoom();
+            setBtnActive(btnZoom05, state.isUncroppedFallback || z < 0.85);
+            setBtnActive(btnZoom1, !state.isUncroppedFallback && z >= 0.85 && z < 1.6);
+            setBtnActive(btnZoom2, !state.isUncroppedFallback && z >= 1.6);
         }
 
         function updateZoomLabel() {
@@ -543,166 +542,44 @@
             updateZoomPresetHighlights();
         }
 
-        // ==========================================
-        // TRYGG 0.5x VIDVINKEL-FUNKSJON (Kun ved knappetrykk)
-        // ==========================================
-        async function activate05xZoom() {
-            if (state.isSwitchingLens || state.facingMode !== 'environment') return;
-
-            // 1. Hvis aktiv linse allerede støtter direkte 0.5x maskinvare-zoom, bruk den rett på strømmen
-            if (!state.isUltraWideLens && state.supportsHardwareZoom && state.camZoomMin < 0.9) {
-                setUncroppedMode(false);
-                await setCameraZoom(state.camZoomMin);
-                showToast(`Zoom satt til ${state.camZoomMin.toFixed(1)}x`);
-                return;
-            }
-
-            // 2. Ellers: finn eventuell separat ultravidvinkel-linse (slik Pixel 8 og iPhone/iPad eksponerer 0.5x)
-            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
-                setUncroppedMode(!state.isUncroppedFallback);
-                updateZoomLabel();
-                showToast(state.isUncroppedFallback ? 'Viser ubeskåret kamerabilde' : 'Standard visning (1x)');
-                return;
-            }
-
-            state.isSwitchingLens = true;
-            try {
-                const devices = await navigator.mediaDevices.enumerateDevices();
-                const videoInputs = devices.filter(d => d.kind === 'videoinput' && d.deviceId);
-
-                // Filtrer ut bakkameraer som IKKE er hovedkameraet (og ikke frontkamera)
-                const extraBackCameras = videoInputs.filter(d => {
-                    if (d.deviceId === state.mainBackDeviceId) return false;
-                    const lbl = (d.label || '').toLowerCase();
-                    if (/front|user|face|selfie|foran/i.test(lbl)) return false;
-                    if (/back|rear|environment|bak|ultra|wide|0\.5/i.test(lbl)) return true;
-                    return false;
-                });
-
-                // Hvis enheten bare har én baklinse (f.eks. enkelte iPad-modeller), vis hele kamerasensoren ubeskåret
-                if (extraBackCameras.length === 0) {
-                    await setCameraZoom(1);
-                    setUncroppedMode(true);
-                    updateZoomLabel();
-                    showToast('Viser hele kamerasensoren ubeskåret (kun én baklinse funnet)');
-                    state.isSwitchingLens = false;
-                    return;
-                }
-
-                // Prioriter linse merket med "ultra" / "wide", eller ruller mellom ekstra baklinser ved gjentatte trykk
-                const ultraIndex = extraBackCameras.findIndex(d => /ultra|0\.5|vidvinkel/i.test(d.label || ''));
-                let targetCamera;
-                if (!state.isUltraWideLens && ultraIndex !== -1) {
-                    state.extraBackLensIndex = ultraIndex;
-                    targetCamera = extraBackCameras[ultraIndex];
-                } else {
-                    if (state.isUltraWideLens) {
-                        state.extraBackLensIndex = (state.extraBackLensIndex + 1) % extraBackCameras.length;
-                    } else {
-                        state.extraBackLensIndex = 0;
-                    }
-                    targetCamera = extraBackCameras[state.extraBackLensIndex];
-                }
-
-                // Frigjør gjeldende kamera helt før ny linse åpnes (viktig på Google Pixel Camera2)
-                stopCurrentStream();
-                videoEl.srcObject = null;
-                await wait(160);
-
-                // Sikkerhetstidsgrense på 3 sekunder slik at appen aldri kan bli stående og henge
-                let timedOut = false;
-                const streamPromise = navigator.mediaDevices.getUserMedia({
-                    audio: false,
-                    video: {
-                        deviceId: { exact: targetCamera.deviceId }
-                    }
-                }).then((s) => {
-                    if (timedOut) {
-                        s.getTracks().forEach(t => t.stop());
-                        throw new Error('Tidsavbrudd ved linsebytte');
-                    }
-                    return s;
-                });
-
-                const timeoutPromise = new Promise((_, reject) => {
-                    setTimeout(() => {
-                        timedOut = true;
-                        reject(new Error('Tidsavbrudd ved linsebytte'));
-                    }, 3000);
-                });
-
-                const ultraStream = await Promise.race([streamPromise, timeoutPromise]);
-
-                state.stream = ultraStream;
-                state.isUltraWideLens = true;
-                state.torchEnabled = false;
-                setUncroppedMode(false);
-                updateTorchButtonStyle();
-
-                videoEl.srcObject = ultraStream;
-                await videoEl.play();
-
-                initCameraZoom(ultraStream);
-                setTimeout(() => {
-                    if (state.stream === ultraStream) initCameraZoom(ultraStream, true);
-                }, 250);
-
-                const lensCountMsg = extraBackCameras.length > 1
-                    ? ` (trykk 0.5x igjen for annen baklinse)`
-                    : '';
-                showToast(`0.5x vidvinkel aktivert${lensCountMsg}`);
-            } catch (err) {
-                console.warn('Kunne ikke bytte til 0.5x-linse, gjenoppretter hovedkamera:', err);
-                await wait(150);
-                await startCamera();
-                setUncroppedMode(true);
-                updateZoomLabel();
-                showToast('0.5x-linse låst av nettleser – viser ubeskåret bilde i stedet');
-            } finally {
-                state.isSwitchingLens = false;
-            }
-        }
-
-        // Leser kameraets zoom-grenser uten å endre eller starte kameraet på nytt
-        function initCameraZoom(stream, preserveCurrent = false) {
+        // Leser maskinvare-zoom passivt uten å sette CSS transform på <video>
+        function initCameraZoom(stream) {
             try {
                 const track = stream.getVideoTracks()[0];
                 const caps = (track && typeof track.getCapabilities === 'function') ? track.getCapabilities() : {};
                 const settings = (track && typeof track.getSettings === 'function') ? track.getSettings() : {};
 
-                if (!preserveCurrent) {
-                    videoEl.style.transform = 'scale(1)';
-                }
-
                 if (caps.zoom && typeof caps.zoom.min === 'number' && caps.zoom.max > caps.zoom.min) {
                     state.supportsHardwareZoom = true;
-                    state.camZoomMin = Math.max(0.5, Number(caps.zoom.min.toFixed(2)));
-                    state.camZoomMax = Math.min(4, Number(caps.zoom.max.toFixed(2)));
+                    // Behold nøyaktig minimumsverdi fra kameraet (unngå avrunding under caps.zoom.min)
+                    state.camZoomMin = Math.max(0.5, caps.zoom.min);
+                    state.camZoomMax = Math.min(4, caps.zoom.max);
 
-                    const startVal = preserveCurrent
-                        ? state.camZoom
-                        : (typeof settings.zoom === 'number' ? settings.zoom : 1);
+                    const currentHwZoom = typeof settings.zoom === 'number' ? settings.zoom : 1;
+                    state.camZoom = Math.min(state.camZoomMax, Math.max(state.camZoomMin, currentHwZoom));
 
-                    state.camZoom = Math.min(state.camZoomMax, Math.max(state.camZoomMin, startVal));
+                    camZoomSlider.min = state.camZoomMin;
+                    camZoomSlider.max = state.camZoomMax;
+                    camZoomSlider.step = 'any';
+                    camZoomSlider.value = state.camZoom;
                 } else {
                     state.supportsHardwareZoom = false;
                     state.camZoomMin = 1;
                     state.camZoomMax = 3;
-                    if (!preserveCurrent) state.camZoom = 1;
-                }
+                    state.camZoom = 1;
 
-                camZoomSlider.min = state.camZoomMin;
-                camZoomSlider.max = state.camZoomMax;
-                camZoomSlider.step = 0.05;
-                camZoomSlider.value = state.camZoom;
+                    camZoomSlider.min = 1;
+                    camZoomSlider.max = 3;
+                    camZoomSlider.step = 0.05;
+                    camZoomSlider.value = 1;
+                }
 
                 updateZoomLabel();
             } catch (e) {
-                console.warn('Zoom-oppsett hoppet over:', e);
+                console.warn('Kunne ikke lese zoom-egenskaper:', e);
             }
         }
 
-        // Kø-håndtering så rask draing på glidebryteren ikke overbelaster Android-kameraet
         let isApplyingZoom = false;
         let queuedZoom = null;
 
@@ -712,34 +589,40 @@
             camZoomSlider.value = target;
             updateZoomLabel();
 
-            if (!state.supportsHardwareZoom || !state.stream) {
-                videoEl.style.transform = `scale(${target})`;
-                return;
-            }
+            // Bruk kun ekte maskinvare-zoom der det støttes (rører aldri videoEl.style.transform!)
+            if (state.supportsHardwareZoom && state.stream) {
+                queuedZoom = target;
+                if (isApplyingZoom) return;
 
-            queuedZoom = target;
-            if (isApplyingZoom) return;
+                isApplyingZoom = true;
+                while (queuedZoom !== null) {
+                    const nextZoom = queuedZoom;
+                    queuedZoom = null;
+                    const track = state.stream ? state.stream.getVideoTracks()[0] : null;
+                    if (!track) break;
 
-            isApplyingZoom = true;
-            while (queuedZoom !== null) {
-                const nextZoom = queuedZoom;
-                queuedZoom = null;
-                const track = state.stream ? state.stream.getVideoTracks()[0] : null;
-                if (!track) break;
-
-                try {
-                    await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
-                } catch (err) {
                     try {
-                        await track.applyConstraints({ zoom: nextZoom });
-                    } catch (fallbackErr) {
-                        if (nextZoom >= 1) {
-                            videoEl.style.transform = `scale(${nextZoom})`;
+                        await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
+                    } catch (err) {
+                        try {
+                            await track.applyConstraints({ zoom: nextZoom });
+                        } catch (fallbackErr) {
+                            console.warn('Maskinvare-zoom feilet:', fallbackErr);
                         }
                     }
                 }
+                isApplyingZoom = false;
+                return;
             }
-            isApplyingZoom = false;
+
+            // På Android settes aldri CSS transform på <video> (forhindrer svart hardware-overlay på Pixel 8)
+            if (isAndroid) {
+                showToast('Tillat kamerazoom i Chrome for å zoome');
+                return;
+            }
+
+            // Kun iPad / PC uten maskinvare-zoom bruker ren digital skalering ved > 1x
+            videoEl.style.transform = target <= 1.01 ? '' : `scale(${target})`;
         }
 
         camZoomSlider.addEventListener('input', (e) => {
@@ -749,36 +632,28 @@
             setCameraZoom(e.target.value);
         });
 
-        btnZoom05.addEventListener('click', () => {
-            activate05xZoom();
+        btnZoom05.addEventListener('click', async () => {
+            // På Pixel 8 (med zoom: true tillatt) støtter selve hovedkameraet ned til ~0.5x uten linsebytte
+            if (state.supportsHardwareZoom && state.camZoomMin < 0.95) {
+                setUncroppedMode(false);
+                await setCameraZoom(state.camZoomMin);
+                showToast('0.5x vidvinkel aktivert');
+                return;
+            }
+
+            // På enheter uten < 1.0x maskinvare-zoom (f.eks. iPad med én linse): vis hele sensoren ubeskåret
+            await setCameraZoom(1);
+            setUncroppedMode(!state.isUncroppedFallback);
+            updateZoomLabel();
+            showToast(state.isUncroppedFallback ? 'Viser hele kamerabildet ubeskåret' : 'Standard utsnitt (1x)');
         });
 
         btnZoom1.addEventListener('click', async () => {
-            if (state.isSwitchingLens) return;
-            if (state.isUltraWideLens) {
-                state.isSwitchingLens = true;
-                videoEl.srcObject = null;
-                stopCurrentStream();
-                await wait(160);
-                await startCamera();
-                state.isSwitchingLens = false;
-                showToast('1x hovedkamera aktivert');
-                return;
-            }
             setUncroppedMode(false);
             await setCameraZoom(1);
         });
 
         btnZoom2.addEventListener('click', async () => {
-            if (state.isSwitchingLens) return;
-            if (state.isUltraWideLens) {
-                state.isSwitchingLens = true;
-                videoEl.srcObject = null;
-                stopCurrentStream();
-                await wait(160);
-                await startCamera();
-                state.isSwitchingLens = false;
-            }
             setUncroppedMode(false);
             await setCameraZoom(Math.min(state.camZoomMax, 2));
         });
