@@ -1,0 +1,1078 @@
+<!DOCTYPE html>
+<html lang="no" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <!-- Viewport satt opp for fullskjerm, safe-areas (hakk/hjem-linje) og hindring av utilsiktet nettleser-zoom -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- PWA / Hjemskjerm-støtte for iOS/iPadOS og Android -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="AR Tegning">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#09090b">
+    
+    <title>AR Tegneprojektor</title>
+
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        /* Hindre scrolling, tekstmarkering og pull-to-refresh på mobil/nettbrett */
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #09090b;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: none;
+        }
+
+        /* Safe-area tilpasning for iPhone/iPad */
+        .safe-top {
+            padding-top: max(0.75rem, env(safe-area-inset-top));
+        }
+        .safe-bottom {
+            padding-bottom: max(1rem, env(safe-area-inset-bottom));
+        }
+
+        /* Tilpasset glidebryter for god touch-respons */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 8px;
+            border-radius: 9999px;
+            background: rgba(255, 255, 255, 0.2);
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 3px solid #ffffff;
+            margin-top: -8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+        }
+        input[type="range"]::-moz-range-track {
+            height: 8px;
+            border-radius: 9999px;
+            background: rgba(255, 255, 255, 0.2);
+        }
+        input[type="range"]::-moz-range-thumb {
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 3px solid #ffffff;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+        }
+
+        /* Bilde-lagets maskinvareakselerasjon */
+        #overlay-wrapper {
+            will-change: transform, opacity;
+            transform-origin: center center;
+        }
+
+        /* Video digital-zoom-støtte */
+        #camera-video {
+            will-change: transform;
+            transform-origin: center center;
+        }
+
+        /* Svart-hvitt + høy kontrast-filter for tydeligere konturer */
+        .high-contrast-filter {
+            filter: grayscale(100%) contrast(175%) brightness(105%);
+        }
+
+        /* Kompakt select-pil i mørkt tema */
+        select {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%23e4e4e7' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m19.5 8.25-7.5 7.5-7.5-7.5'/%3E%3C/svg%3E");
+            background-position: right 0.5rem center;
+            background-repeat: no-repeat;
+            background-size: 0.9rem;
+        }
+    </style>
+</head>
+<body class="font-sans text-zinc-100 antialiased relative w-full h-full">
+
+    <!-- 1. KAMERABAKGRUNN (playsinline er kritisk for Safari på iPad/iPhone) -->
+    <div class="fixed inset-0 z-0 overflow-hidden bg-zinc-950">
+        <video
+            id="camera-video"
+            class="w-full h-full object-cover"
+            autoplay
+            playsinline
+            webkit-playsinline
+            muted
+        ></video>
+    </div>
+
+    <!-- 2. INTERAKTIVT TEGNE-/BILDELAG -->
+    <main id="gesture-area" class="fixed inset-0 z-10 flex items-center justify-center overflow-hidden">
+        <!-- Referansebildet som flyttes, zoomes og roteres -->
+        <div id="overlay-wrapper" class="hidden pointer-events-none select-none flex items-center justify-center">
+            <img
+                id="overlay-image"
+                src=""
+                alt="Referansebilde for tegning"
+                draggable="false"
+                class="max-w-[82vw] max-h-[72vh] w-auto h-auto object-contain select-none pointer-events-none"
+            />
+        </div>
+
+        <!-- Veiledning før brukeren har valgt et bilde -->
+        <div id="empty-hint" class="px-6 text-center max-w-xs pointer-events-auto">
+            <label for="file-input" class="cursor-pointer block bg-zinc-900/75 backdrop-blur-md border border-white/15 rounded-3xl p-5 shadow-2xl active:scale-95 transition">
+                <div class="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center mx-auto mb-3">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                    </svg>
+                </div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">Velg et bilde å tegne av</p>
+                <p class="text-xs text-zinc-400 leading-relaxed">Trykk her eller på «Velg bilde» nederst. Dra med én finger og klyp med to fingre for å plassere motivet.</p>
+            </label>
+        </div>
+    </main>
+
+    <!-- 3. TOAST-VARSLING (Erstatter alert()) -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-200 px-4 w-full max-w-sm flex justify-center">
+        <div class="bg-zinc-900/90 backdrop-blur-md border border-white/15 text-zinc-100 text-xs font-medium px-4 py-2.5 rounded-2xl shadow-2xl text-center">
+            <span id="toast-text"></span>
+        </div>
+    </div>
+
+    <!-- 4. MODAL FOR KAMERATILLATELSE / FEILMELDING -->
+    <div id="start-modal" class="fixed inset-0 z-50 hidden bg-zinc-950/90 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="bg-zinc-900 border border-white/15 rounded-3xl p-6 max-w-sm w-full text-center shadow-2xl space-y-4">
+            <div class="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center mx-auto">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z" />
+                </svg>
+            </div>
+            <h2 class="text-base font-bold text-zinc-100">Aktiver kamera</h2>
+            <p id="start-modal-msg" class="text-xs text-zinc-300 leading-relaxed">
+                Gi tilgang til kameraet for å se arket eller lerretet bak tegningen din.
+            </p>
+            <button id="btn-request-camera" type="button"
+                class="w-full py-3 px-4 rounded-2xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-sm active:scale-95 transition shadow-lg">
+                Start kamera
+            </button>
+        </div>
+    </div>
+
+    <!-- 5. TOPPBAR (Linsevelger, Status, Blits, Skjul meny, Lås) -->
+    <header id="top-bar" class="fixed top-0 inset-x-0 z-30 safe-top px-3 sm:px-5 pointer-events-none transition-opacity duration-200">
+        <div class="max-w-xl mx-auto flex items-center justify-between gap-2 pt-1">
+            <!-- Venstre: Linse-/Kameravelger (for 0.5x ultravidvinkel m.m.) + Wake Lock prikk -->
+            <div class="pointer-events-auto flex items-center gap-2 min-w-0 flex-1">
+                <div class="relative flex items-center bg-zinc-900/80 backdrop-blur-md border border-white/15 rounded-2xl px-2.5 h-11 shadow-lg min-w-0 max-w-[220px] sm:max-w-[270px] flex-1">
+                    <span id="wakelock-dot" title="Skjerm våken-status" class="w-2 h-2 rounded-full bg-zinc-500 shrink-0 mr-2"></span>
+                    <select
+                        id="camera-select"
+                        aria-label="Velg kameralinse"
+                        class="appearance-none bg-transparent text-xs font-medium text-zinc-100 pr-5 py-1 w-full truncate focus:outline-none cursor-pointer"
+                    >
+                        <option value="" class="bg-zinc-900 text-zinc-100">Henter kameraer…</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Høyre: Hurtigknapper -->
+            <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <!-- Lommelykt / Blits -->
+                <button id="btn-torch" type="button" title="Lommelykt" aria-label="Lommelykt"
+                    class="w-11 h-11 rounded-2xl bg-zinc-900/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 active:scale-95 transition shadow-lg">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z" />
+                    </svg>
+                </button>
+
+                <!-- Rask veksling mellom kameraer/linser -->
+                <button id="btn-switch-cam" type="button" title="Neste kameralinse" aria-label="Neste kameralinse"
+                    class="w-11 h-11 rounded-2xl bg-zinc-900/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 active:scale-95 transition shadow-lg">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                </button>
+
+                <!-- Skjul / Vis verktøypanel -->
+                <button id="btn-toggle-ui" type="button" title="Skjul meny" aria-label="Skjul meny"
+                    class="w-11 h-11 rounded-2xl bg-zinc-900/80 backdrop-blur-md border border-white/15 flex items-center justify-center text-zinc-200 active:scale-95 transition shadow-lg">
+                    <svg id="icon-eye-open" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                    </svg>
+                    <svg id="icon-eye-closed" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88" />
+                    </svg>
+                </button>
+
+                <!-- Lås bilde -->
+                <button id="btn-lock" type="button" title="Lås bildet fast"
+                    class="h-11 px-3.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-xs sm:text-sm flex items-center gap-1.5 active:scale-95 transition shadow-lg">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                    </svg>
+                    <span>Lås</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 6. DISKRET OPPLÅSINGSKNAPP (Trykk og hold for å unngå uhell under tegning) -->
+    <div id="locked-pill" class="fixed top-0 right-0 z-40 safe-top pr-3 pt-1 hidden">
+        <button id="btn-unlock" type="button"
+            class="relative overflow-hidden h-11 px-3.5 rounded-2xl bg-zinc-900/65 border border-amber-400/45 text-amber-300 font-semibold text-xs flex items-center gap-2 shadow-2xl backdrop-blur-md active:scale-95 transition">
+            <!-- Fremdriftsindikator ved trykk-og-hold -->
+            <span id="unlock-progress" class="absolute inset-y-0 left-0 bg-amber-400/30 w-0 transition-none pointer-events-none"></span>
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 relative z-10 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+            </svg>
+            <span id="unlock-label" class="relative z-10">Hold inne for å låse opp</span>
+        </button>
+    </div>
+
+    <!-- 7. BUNNPANEL MED VERKTØY -->
+    <footer id="bottom-panel" class="fixed bottom-0 inset-x-0 z-30 safe-bottom px-3 sm:px-5 pointer-events-none transition-transform duration-300">
+        <div class="max-w-xl mx-auto pointer-events-auto bg-zinc-900/80 backdrop-blur-xl border border-white/15 rounded-3xl p-3.5 sm:p-4 shadow-2xl space-y-3">
+
+            <!-- Kamera-zoom (Maskinvare-zoom eller digital fallback + hurtigknapper) -->
+            <div class="space-y-1.5 bg-white/[0.04] border border-white/10 rounded-2xl px-3 py-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs font-medium text-zinc-300">Kamera-zoom</span>
+                        <span id="zoom-mode-badge" class="text-[10px] px-1.5 py-0.5 rounded-md bg-white/10 text-zinc-300">Optisk</span>
+                    </div>
+
+                    <!-- Hurtigknapper for zoom / 0.5x ultravidvinkel -->
+                    <div class="flex items-center gap-1">
+                        <button id="btn-zoom-05" type="button"
+                            class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-white/10 text-zinc-200 hover:bg-white/20 active:scale-95 transition">
+                            0.5x
+                        </button>
+                        <button id="btn-zoom-1" type="button"
+                            class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-sky-500/30 border border-sky-400/40 text-sky-300 active:scale-95 transition">
+                            1x
+                        </button>
+                        <button id="btn-zoom-2" type="button"
+                            class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-white/10 text-zinc-200 hover:bg-white/20 active:scale-95 transition">
+                            2x
+                        </button>
+                        <span id="cam-zoom-value" class="text-xs text-sky-400 font-semibold tabular-nums ml-1 min-w-[38px] text-right">1.0x</span>
+                    </div>
+                </div>
+
+                <input
+                    id="cam-zoom-slider"
+                    type="range"
+                    min="1"
+                    max="3"
+                    step="0.05"
+                    value="1"
+                    class="w-full"
+                    aria-label="Kamera-zoom"
+                />
+
+                <p id="zoom-hint" class="text-[11px] text-zinc-400 leading-snug hidden">
+                    For 0.5x vidvinkel: velg «Ultravidvinkel / 0.5x» i kameralisten øverst til venstre.
+                </p>
+            </div>
+            
+            <!-- Gjennomsiktighet (Opacity) på overleggsbildet -->
+            <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs font-medium text-zinc-300 px-0.5">
+                    <span>Bilde-gjennomsiktighet</span>
+                    <span id="opacity-value" class="text-sky-400 font-semibold tabular-nums">55 %</span>
+                </div>
+                <input
+                    id="opacity-slider"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value="55"
+                    class="w-full"
+                    aria-label="Gjennomsiktighet"
+                />
+            </div>
+
+            <!-- Knapperad -->
+            <div class="grid grid-cols-4 gap-2">
+                <!-- Velg bilde -->
+                <label for="file-input"
+                    class="cursor-pointer col-span-1 flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-sky-500/20 border border-sky-400/35 text-sky-300 hover:bg-sky-500/30 active:scale-95 transition text-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                    </svg>
+                    <span class="text-[11px] font-semibold leading-tight">Velg bilde</span>
+                </label>
+                <input id="file-input" type="file" accept="image/*" class="hidden" />
+
+                <!-- Svart-hvitt / Høy kontrast -->
+                <button id="btn-contrast" type="button"
+                    class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/5 border border-white/10 text-zinc-200 hover:bg-white/10 active:scale-95 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18m0-18a9 9 0 1 0 0 18m0-18a9 9 0 1 1 0 18" />
+                    </svg>
+                    <span class="text-[11px] font-medium leading-tight">Kontrast</span>
+                </button>
+
+                <!-- Speilvend horisontalt -->
+                <button id="btn-flip" type="button"
+                    class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/5 border border-white/10 text-zinc-200 hover:bg-white/10 active:scale-95 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+                    </svg>
+                    <span class="text-[11px] font-medium leading-tight">Speilvend</span>
+                </button>
+
+                <!-- Nullstill posisjon -->
+                <button id="btn-reset" type="button"
+                    class="flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl bg-white/5 border border-white/10 text-zinc-200 hover:bg-white/10 active:scale-95 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25" />
+                    </svg>
+                    <span class="text-[11px] font-medium leading-tight">Nullstill</span>
+                </button>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // ==========================================
+        // APPTILSTAND (STATE)
+        // ==========================================
+        const state = {
+            stream: null,
+            devices: [],           // Filtrerte kameraenheter for velgeren
+            ultraWideDeviceId: null, // Oppdaget 0.5x / ultravidvinkel-linse
+            mainBackDeviceId: null,  // Oppdaget 1x hovedkamera bak
+            currentDeviceId: null,
+            facingMode: 'environment',
+            torchEnabled: false,
+            wakeLock: null,
+            isLocked: false,
+            isMenuHidden: false,
+            hasImage: false,
+            highContrast: false,
+            // Kamera-zoom-tilstand
+            supportsHardwareZoom: false,
+            camZoomMin: 1,
+            camZoomMax: 3,
+            camZoom: 1,
+            isCurrentLensUltraWide: false,
+            // Transformasjonsverdier for referansebildet
+            tx: 0,
+            ty: 0,
+            scale: 1,
+            rotation: 0, // grader
+            flipX: 1,    // 1 eller -1
+            opacity: 0.55,
+            currentObjectUrl: null
+        };
+
+        // DOM-referanser
+        const videoEl = document.getElementById('camera-video');
+        const cameraSelect = document.getElementById('camera-select');
+        const gestureArea = document.getElementById('gesture-area');
+        const overlayWrapper = document.getElementById('overlay-wrapper');
+        const overlayImage = document.getElementById('overlay-image');
+        const emptyHint = document.getElementById('empty-hint');
+
+        const startModal = document.getElementById('start-modal');
+        const startModalMsg = document.getElementById('start-modal-msg');
+        const btnRequestCamera = document.getElementById('btn-request-camera');
+
+        const topBar = document.getElementById('top-bar');
+        const bottomPanel = document.getElementById('bottom-panel');
+        const lockedPill = document.getElementById('locked-pill');
+
+        const btnTorch = document.getElementById('btn-torch');
+        const btnSwitchCam = document.getElementById('btn-switch-cam');
+        const btnToggleUi = document.getElementById('btn-toggle-ui');
+        const iconEyeOpen = document.getElementById('icon-eye-open');
+        const iconEyeClosed = document.getElementById('icon-eye-closed');
+        const btnLock = document.getElementById('btn-lock');
+        const btnUnlock = document.getElementById('btn-unlock');
+        const unlockProgress = document.getElementById('unlock-progress');
+        const unlockLabel = document.getElementById('unlock-label');
+
+        const camZoomSlider = document.getElementById('cam-zoom-slider');
+        const camZoomValue = document.getElementById('cam-zoom-value');
+        const zoomModeBadge = document.getElementById('zoom-mode-badge');
+        const zoomHint = document.getElementById('zoom-hint');
+        const btnZoom05 = document.getElementById('btn-zoom-05');
+        const btnZoom1 = document.getElementById('btn-zoom-1');
+        const btnZoom2 = document.getElementById('btn-zoom-2');
+
+        const opacitySlider = document.getElementById('opacity-slider');
+        const opacityValue = document.getElementById('opacity-value');
+        const fileInput = document.getElementById('file-input');
+        const btnContrast = document.getElementById('btn-contrast');
+        const btnFlip = document.getElementById('btn-flip');
+        const btnReset = document.getElementById('btn-reset');
+
+        const wakelockDot = document.getElementById('wakelock-dot');
+
+        const toastEl = document.getElementById('toast');
+        const toastText = document.getElementById('toast-text');
+        let toastTimer = null;
+
+        // ==========================================
+        // TOAST-VARSLING (Erstatter alert())
+        // ==========================================
+        function showToast(message, duration = 2300) {
+            toastText.textContent = message;
+            toastEl.classList.remove('opacity-0');
+            toastEl.classList.add('opacity-100');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toastEl.classList.remove('opacity-100');
+                toastEl.classList.add('opacity-0');
+            }, duration);
+        }
+
+        // ==========================================
+        // HJELPERE FOR LINSEGJENKJENNING (0.5x ULTRAVIDVINKEL)
+        // ==========================================
+        function isUltraWideLabel(label = '') {
+            const l = label.toLowerCase();
+            return (
+                l.includes('ultra') ||
+                l.includes('0.5') ||
+                l.includes('0,5') ||
+                l.includes('vidvinkel') ||
+                l.includes('wide-angle')
+            );
+        }
+
+        function isFrontLabel(label = '') {
+            const l = label.toLowerCase();
+            return l.includes('front') || l.includes('foran') || l.includes('facetime') || l.includes('user') || l.includes('selfie');
+        }
+
+        function isBackLabel(label = '') {
+            const l = label.toLowerCase();
+            return l.includes('back') || l.includes('bak') || l.includes('rear') || l.includes('environment');
+        }
+
+        function formatCameraLabel(device, index) {
+            const raw = (device.label || '').trim();
+            if (!raw) return `Kamera ${index + 1}`;
+
+            const l = raw.toLowerCase();
+            if (isUltraWideLabel(l)) {
+                return `0.5x Ultravidvinkel (${raw})`;
+            }
+            if (l.includes('tele')) {
+                return `Telelinse (${raw})`;
+            }
+            if (l.includes('dual') || l.includes('triple') || l.includes('multi')) {
+                return `Auto-linse (${raw})`;
+            }
+            return raw;
+        }
+
+        // Hent og populer tilgjengelige kameralinser etter at tillatelse er gitt
+        async function populateCameraList() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+
+            try {
+                const allDevices = await navigator.mediaDevices.enumerateDevices();
+                const videoInputs = allDevices.filter(d => d.kind === 'videoinput');
+                if (videoInputs.length === 0) return;
+
+                // Filtrer primært frem bakkameraer dersom etiketter tydelig skiller bak/foran,
+                // men behold frontkamera nederst (eller vis alle dersom etiketter er uklare).
+                const backCams = videoInputs.filter(d => isBackLabel(d.label) || (!isFrontLabel(d.label) && d.label));
+                const frontCams = videoInputs.filter(d => isFrontLabel(d.label));
+
+                const orderedDevices = backCams.length > 0
+                    ? [...backCams, ...frontCams.filter(f => !backCams.includes(f))]
+                    : videoInputs;
+
+                state.devices = orderedDevices;
+
+                // Finn eventuell dedikert 0.5x ultravidvinkel-linse og 1x hovedkamera
+                const ultraCam = orderedDevices.find(d => isUltraWideLabel(d.label));
+                state.ultraWideDeviceId = ultraCam ? ultraCam.deviceId : null;
+
+                const standardBack = orderedDevices.find(d => !isUltraWideLabel(d.label) && !isFrontLabel(d.label));
+                state.mainBackDeviceId = standardBack ? standardBack.deviceId : (orderedDevices[0]?.deviceId || null);
+
+                // Bygg <select>-menyen
+                cameraSelect.innerHTML = '';
+                orderedDevices.forEach((dev, idx) => {
+                    const opt = document.createElement('option');
+                    opt.value = dev.deviceId;
+                    opt.textContent = formatCameraLabel(dev, idx);
+                    opt.className = 'bg-zinc-900 text-zinc-100';
+                    if (dev.deviceId === state.currentDeviceId) {
+                        opt.selected = true;
+                    }
+                    cameraSelect.appendChild(opt);
+                });
+            } catch (err) {
+                console.warn('Kunne ikke liste opp kameraenheter:', err);
+            }
+        }
+
+        // ==========================================
+        // 1. KAMERAOPPSTART, LINSEBYTTE OG KAMERA-ZOOM
+        // ==========================================
+        function waitMs(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        function stopCurrentStream() {
+            if (state.stream) {
+                state.stream.getTracks().forEach(track => track.stop());
+                state.stream = null;
+            }
+            videoEl.srcObject = null;
+        }
+
+        async function startCamera(specificDeviceId = null) {
+            const hadActiveStream = Boolean(state.stream);
+            stopCurrentStream();
+
+            // Gi Android Camera2 HAL (f.eks. Pixel 8) tid til å frigjøre forrige linse ved bytte
+            if (hadActiveStream) {
+                await waitMs(220);
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                startModal.classList.remove('hidden');
+                startModalMsg.textContent = 'Nettleseren støtter ikke kameratilgang, eller siden er ikke åpnet via sikker HTTPS-tilkobling (GitHub Pages bruker HTTPS automatisk).';
+                return;
+            }
+
+            try {
+                let stream = null;
+                const baseVideo = specificDeviceId
+                    ? {
+                        deviceId: { exact: specificDeviceId },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                    : {
+                        facingMode: { ideal: state.facingMode },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    };
+
+                // Trinn 1: Be om zoom-kapabilitet (gir 0.5x maskinvarezoom i Chrome på Pixel 8 m.fl.)
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: false,
+                        video: { ...baseVideo, zoom: true }
+                    });
+                } catch (zoomConstraintErr) {
+                    // Trinn 2: Standard kamerakrav uten zoom-flagg (f.eks. iPad Safari)
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: baseVideo
+                        });
+                    } catch (fallbackErr) {
+                        // Trinn 3: Maksimal kompatibilitet (fall tilbake til standardkamera hvis valgt linse avvises)
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: false,
+                            video: { facingMode: { ideal: state.facingMode } }
+                        }).catch(() => navigator.mediaDevices.getUserMedia({ audio: false, video: true }));
+                    }
+                }
+
+                state.stream = stream;
+                state.torchEnabled = false;
+                updateTorchButtonStyle();
+
+                const track = stream.getVideoTracks()[0];
+                const settings = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
+                state.currentDeviceId = settings.deviceId || specificDeviceId || null;
+                state.isCurrentLensUltraWide = isUltraWideLabel(track?.label || '');
+
+                videoEl.srcObject = stream;
+
+                // Vent på metadata før play() for stabil oppstart i Chrome på Android og Safari på iPad
+                if (videoEl.readyState < 1) {
+                    await new Promise((resolve) => {
+                        const onLoaded = () => {
+                            videoEl.removeEventListener('loadedmetadata', onLoaded);
+                            resolve();
+                        };
+                        videoEl.addEventListener('loadedmetadata', onLoaded);
+                        setTimeout(resolve, 800);
+                    });
+                }
+
+                await videoEl.play();
+                startModal.classList.add('hidden');
+
+                // Oppdater kameraliste med fulle navn nå som tillatelse er gitt
+                await populateCameraList();
+                if (state.currentDeviceId) {
+                    cameraSelect.value = state.currentDeviceId;
+                }
+
+                // Les zoom-egenskaper både umiddelbart og etter en kort forsinkelse (Pixel Camera2 HAL rapporterer ofte etter ~200 ms)
+                setupCameraZoom(track);
+                setTimeout(() => {
+                    if (state.stream === stream) {
+                        setupCameraZoom(track);
+                    }
+                }, 250);
+
+                // Aktiver skjerm-våken-lås
+                requestWakeLock();
+            } catch (err) {
+                console.error('Kamerafeil:', err);
+                startModal.classList.remove('hidden');
+                startModalMsg.textContent = 'Kunne ikke starte kameraet. Sjekk at du har gitt nettleseren tillatelse til å bruke kameraet, og trykk på knappen under.';
+            }
+        }
+
+        // Sett opp zoom-glidebryter og hurtigknapper basert på kameraets egenskaper
+        function setupCameraZoom(track) {
+            videoEl.style.transform = 'scale(1)';
+
+            const capabilities = (track && typeof track.getCapabilities === 'function')
+                ? track.getCapabilities()
+                : {};
+            const settings = (track && typeof track.getSettings === 'function')
+                ? track.getSettings()
+                : {};
+
+            if (capabilities.zoom && typeof capabilities.zoom.min === 'number' && capabilities.zoom.max > capabilities.zoom.min) {
+                state.supportsHardwareZoom = true;
+                state.camZoomMin = Math.max(0.5, Number(capabilities.zoom.min.toFixed(2)));
+                state.camZoomMax = Math.min(5, Number(capabilities.zoom.max.toFixed(2)));
+
+                const initialZoom = typeof settings.zoom === 'number'
+                    ? Math.min(state.camZoomMax, Math.max(state.camZoomMin, settings.zoom))
+                    : Math.max(state.camZoomMin, 1);
+
+                state.camZoom = initialZoom;
+
+                camZoomSlider.min = state.camZoomMin;
+                camZoomSlider.max = state.camZoomMax;
+                camZoomSlider.step = capabilities.zoom.step && capabilities.zoom.step > 0
+                    ? capabilities.zoom.step
+                    : 0.05;
+                camZoomSlider.value = initialZoom;
+
+                zoomModeBadge.textContent = state.camZoomMin <= 0.65 ? 'Optisk 0.5x+' : 'Maskinvare';
+                zoomModeBadge.className = 'text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+
+                if (state.camZoomMin >= 1 && !state.isCurrentLensUltraWide && state.devices.length > 1) {
+                    zoomHint.classList.remove('hidden');
+                } else {
+                    zoomHint.classList.add('hidden');
+                }
+            } else {
+                state.supportsHardwareZoom = false;
+                state.camZoomMin = 1;
+                state.camZoomMax = 3;
+                state.camZoom = 1;
+
+                camZoomSlider.min = 1;
+                camZoomSlider.max = 3;
+                camZoomSlider.step = 0.05;
+                camZoomSlider.value = 1;
+
+                zoomModeBadge.textContent = state.isCurrentLensUltraWide ? '0.5x Linse + Digital' : 'Digital';
+                zoomModeBadge.className = 'text-[10px] px-1.5 py-0.5 rounded-md bg-white/10 text-zinc-300';
+
+                if (!state.isCurrentLensUltraWide) {
+                    zoomHint.classList.remove('hidden');
+                } else {
+                    zoomHint.classList.add('hidden');
+                }
+            }
+
+            const canUse05Button = (state.supportsHardwareZoom && state.camZoomMin <= 0.65) || Boolean(state.ultraWideDeviceId);
+            btnZoom05.classList.toggle('opacity-50', !canUse05Button && !state.isCurrentLensUltraWide);
+
+            updateZoomDisplay();
+        }
+
+        async function applyCameraZoom(targetZoom) {
+            const clamped = Math.min(state.camZoomMax, Math.max(state.camZoomMin, Number(targetZoom)));
+            state.camZoom = clamped;
+            camZoomSlider.value = clamped;
+
+            if (state.supportsHardwareZoom && state.stream) {
+                const track = state.stream.getVideoTracks()[0];
+                if (track) {
+                    try {
+                        await track.applyConstraints({
+                            advanced: [{ zoom: clamped }]
+                        });
+                    } catch (err) {
+                        videoEl.style.transform = `scale(${Math.max(1, clamped)})`;
+                    }
+                }
+            } else {
+                videoEl.style.transform = `scale(${clamped})`;
+            }
+
+            updateZoomDisplay();
+        }
+
+        function updateZoomDisplay() {
+            const effectiveZoom = (state.isCurrentLensUltraWide && state.camZoomMin >= 1)
+                ? (state.camZoom * 0.5)
+                : state.camZoom;
+
+            camZoomValue.textContent = `${effectiveZoom.toFixed(1)}x`;
+
+            const activeClass = ['bg-sky-500/30', 'border', 'border-sky-400/40', 'text-sky-300'];
+            const idleClass = ['bg-white/10', 'text-zinc-200'];
+
+            const setBtnActive = (btn, isActive) => {
+                if (isActive) {
+                    btn.classList.remove(...idleClass);
+                    btn.classList.add(...activeClass);
+                } else {
+                    btn.classList.remove(...activeClass);
+                    btn.classList.add(...idleClass);
+                }
+            };
+
+            setBtnActive(btnZoom05, Math.abs(effectiveZoom - 0.5) < 0.12);
+            setBtnActive(btnZoom1, Math.abs(effectiveZoom - 1.0) < 0.08);
+            setBtnActive(btnZoom2, Math.abs(effectiveZoom - 2.0) < 0.12);
+        }
+
+        // Hendelser for kamera-zoom og linsevalg
+        camZoomSlider.addEventListener('input', (e) => {
+            applyCameraZoom(Number(e.target.value));
+        });
+
+        btnZoom05.addEventListener('click', async () => {
+            if (state.supportsHardwareZoom && state.camZoomMin <= 0.65) {
+                await applyCameraZoom(state.camZoomMin);
+                showToast(`Zoom satt til ${state.camZoomMin}x`);
+            } else if (state.ultraWideDeviceId) {
+                if (state.currentDeviceId !== state.ultraWideDeviceId) {
+                    await startCamera(state.ultraWideDeviceId);
+                    showToast('Byttet til 0.5x ultravidvinkel-linse');
+                } else {
+                    await applyCameraZoom(1);
+                    showToast('0.5x ultravidvinkel er aktiv');
+                }
+            } else {
+                showToast('Velg vidvinkel-kamera i listen øverst hvis enheten har 0.5x-linse', 3000);
+            }
+        });
+
+        btnZoom1.addEventListener('click', async () => {
+            if (state.isCurrentLensUltraWide && state.camZoomMin >= 1 && state.mainBackDeviceId && state.mainBackDeviceId !== state.currentDeviceId) {
+                await startCamera(state.mainBackDeviceId);
+                showToast('Byttet til 1x hovedkamera');
+            } else {
+                await applyCameraZoom(1);
+            }
+        });
+
+        btnZoom2.addEventListener('click', async () => {
+            if (state.isCurrentLensUltraWide && state.camZoomMin >= 1 && state.mainBackDeviceId && state.mainBackDeviceId !== state.currentDeviceId) {
+                await startCamera(state.mainBackDeviceId);
+            }
+            const target = Math.min(state.camZoomMax, 2);
+            await applyCameraZoom(target);
+        });
+
+        cameraSelect.addEventListener('change', async (e) => {
+            const chosenId = e.target.value;
+            if (!chosenId) return;
+            await startCamera(chosenId);
+            const selectedText = cameraSelect.options[cameraSelect.selectedIndex]?.text || 'Kamera byttet';
+            showToast(selectedText);
+        });
+
+        btnRequestCamera.addEventListener('click', () => {
+            startCamera();
+        });
+
+        btnSwitchCam.addEventListener('click', async () => {
+            if (state.devices.length > 1) {
+                const currentIdx = state.devices.findIndex(d => d.deviceId === state.currentDeviceId);
+                const nextIdx = (currentIdx + 1) % state.devices.length;
+                const nextDevice = state.devices[nextIdx];
+                await startCamera(nextDevice.deviceId);
+                showToast(formatCameraLabel(nextDevice, nextIdx));
+            } else {
+                state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+                await startCamera();
+                showToast(state.facingMode === 'environment' ? 'Bakkamera valgt' : 'Frontkamera valgt');
+            }
+        });
+
+        // ==========================================
+        // LOMMELYKT / BLITS (TORCH)
+        // ==========================================
+        function updateTorchButtonStyle() {
+            if (state.torchEnabled) {
+                btnTorch.classList.add('bg-amber-400', 'text-zinc-950', 'border-amber-300');
+                btnTorch.classList.remove('bg-zinc-900/80', 'text-zinc-200', 'border-white/15');
+            } else {
+                btnTorch.classList.remove('bg-amber-400', 'text-zinc-950', 'border-amber-300');
+                btnTorch.classList.add('bg-zinc-900/80', 'text-zinc-200', 'border-white/15');
+            }
+        }
+
+        btnTorch.addEventListener('click', async () => {
+            if (!state.stream) {
+                showToast('Kameraet er ikke aktivt ennå');
+                return;
+            }
+
+            const track = state.stream.getVideoTracks()[0];
+            if (!track || typeof track.getCapabilities !== 'function') {
+                showToast('Lommelykt støttes ikke i denne nettleseren');
+                return;
+            }
+
+            const capabilities = track.getCapabilities();
+            if (!capabilities.torch) {
+                showToast('Blits støttes ikke på valgt linse (0.5x/Safari støtter sjelden blits)');
+                return;
+            }
+
+            try {
+                const nextState = !state.torchEnabled;
+                await track.applyConstraints({
+                    advanced: [{ torch: nextState }]
+                });
+                state.torchEnabled = nextState;
+                updateTorchButtonStyle();
+                showToast(state.torchEnabled ? 'Lommelykt på' : 'Lommelykt av');
+            } catch (err) {
+                console.error('Feil ved bruk av lommelykt:', err);
+                showToast('Kunne ikke styre lommelykten på denne enheten');
+            }
+        });
+
+        // ==========================================
+        // HOLD SKJERMEN VÅKEN (SCREEN WAKE LOCK)
+        // ==========================================
+        async function requestWakeLock() {
+            if (!('wakeLock' in navigator)) {
+                wakelockDot.className = 'w-2 h-2 rounded-full bg-zinc-500 shrink-0 mr-2';
+                return;
+            }
+
+            try {
+                state.wakeLock = await navigator.wakeLock.request('screen');
+                wakelockDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0 mr-2';
+
+                state.wakeLock.addEventListener('release', () => {
+                    wakelockDot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0 mr-2';
+                });
+            } catch (err) {
+                wakelockDot.className = 'w-2 h-2 rounded-full bg-zinc-500 shrink-0 mr-2';
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                requestWakeLock();
+            }
+        });
+
+        // ==========================================
+        // 2. BILDEVALG, GJENNOMSIKTIGHET OG FILTRE
+        // ==========================================
+        function applyTransform() {
+            overlayWrapper.style.opacity = state.opacity;
+            overlayWrapper.style.transform = `translate3d(${state.tx}px, ${state.ty}px, 0) scale(${state.scale}) rotate(${state.rotation}deg) scaleX(${state.flipX})`;
+        }
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+
+            if (state.currentObjectUrl) {
+                URL.revokeObjectURL(state.currentObjectUrl);
+            }
+
+            const url = URL.createObjectURL(file);
+            state.currentObjectUrl = url;
+            overlayImage.src = url;
+
+            overlayImage.onload = () => {
+                state.hasImage = true;
+                resetTransform(false);
+                overlayWrapper.classList.remove('hidden');
+                emptyHint.classList.add('hidden');
+                showToast('Bilde lastet inn – dra og klyp for å tilpasse');
+            };
+
+            fileInput.value = '';
+        });
+
+        opacitySlider.addEventListener('input', (e) => {
+            const val = Number(e.target.value);
+            state.opacity = val / 100;
+            opacityValue.textContent = `${val} %`;
+            applyTransform();
+        });
+
+        btnContrast.addEventListener('click', () => {
+            state.highContrast = !state.highContrast;
+            overlayImage.classList.toggle('high-contrast-filter', state.highContrast);
+
+            if (state.highContrast) {
+                btnContrast.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnContrast.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Høy kontrast aktivert');
+            } else {
+                btnContrast.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnContrast.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Normal visning');
+            }
+        });
+
+        btnFlip.addEventListener('click', () => {
+            state.flipX = state.flipX === 1 ? -1 : 1;
+            applyTransform();
+
+            if (state.flipX === -1) {
+                btnFlip.classList.add('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnFlip.classList.remove('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Bildet er speilvendt');
+            } else {
+                btnFlip.classList.remove('bg-sky-500/25', 'border-sky-400/50', 'text-sky-300');
+                btnFlip.classList.add('bg-white/5', 'border-white/10', 'text-zinc-200');
+                showToast('Speilvending av');
+            }
+        });
+
+        function resetTransform(notify = true) {
+            state.tx = 0;
+            state.ty = 0;
+            state.scale = 1;
+            state.rotation = 0;
+            applyTransform();
+            if (notify) showToast('Posisjon og størrelse nullstilt');
+        }
+
+        btnReset.addEventListener('click', () => resetTransform(true));
+
+        // ==========================================
+        // 3. LÅSEKNAPP (TRYKK-OG-HOLD FOR Å LÅSE OPP) OG SKJUL/VIS MENY
+        // ==========================================
+        btnToggleUi.addEventListener('click', () => {
+            state.isMenuHidden = !state.isMenuHidden;
+            if (state.isMenuHidden) {
+                bottomPanel.classList.add('translate-y-[120%]');
+                iconEyeOpen.classList.add('hidden');
+                iconEyeClosed.classList.remove('hidden');
+                showToast('Verktøylinje skjult');
+            } else {
+                bottomPanel.classList.remove('translate-y-[120%]');
+                iconEyeOpen.classList.remove('hidden');
+                iconEyeClosed.classList.add('hidden');
+            }
+        });
+
+        btnLock.addEventListener('click', () => {
+            state.isLocked = true;
+            topBar.classList.add('hidden');
+            bottomPanel.classList.add('hidden');
+            lockedPill.classList.remove('hidden');
+            showToast('Låst! Hold inne låseknappen i hjørnet for å låse opp');
+        });
+
+        let unlockHoldTimer = null;
+        let unlockAnimFrame = null;
+        let unlockStartTime = 0;
+        const UNLOCK_HOLD_MS = 650;
+
+        function completeUnlock() {
+            cancelUnlockHold(false);
+            state.isLocked = false;
+            lockedPill.classList.add('hidden');
+            topBar.classList.remove('hidden');
+            bottomPanel.classList.remove('hidden');
+            showToast('Låst opp – du kan justere bildet og zoom');
+        }
+
+        function updateUnlockBar() {
+            const elapsed = performance.now() - unlockStartTime;
+            const pct = Math.min(100, (elapsed / UNLOCK_HOLD_MS) * 100);
+            unlockProgress.style.width = `${pct}%`;
+            if (pct < 100) {
+                unlockAnimFrame = requestAnimationFrame(updateUnlockBar);
+            }
+        }
+
+        function startUnlockHold(e) {
+            if (e.type === 'mousedown' && e.button !== 0) return;
+            e.preventDefault();
+            cancelUnlockHold(false);
+            unlockStartTime = performance.now();
+            unlockLabel.textContent = 'Låser opp…';
+            unlockAnimFrame = requestAnimationFrame(updateUnlockBar);
+            unlockHoldTimer = setTimeout(completeUnlock, UNLOCK_HOLD_MS);
+        }
+
+        function cancelUnlockHold(showHintOnTap = true) {
+            const wasHolding = Boolean(unlockHoldTimer);
+            if (unlockHoldTimer) {
+                clearTimeout(unlockHoldTimer);
+                unlockHoldTimer = null;
+            }
+            if (unlockAnimFrame) {
+                cancelAnimationFrame(unlockAnimFrame);
+                unlockAnimFrame = null;
+            }
+            unlockProgress.style.width = '0%';
+            unlockLabel.textContent = 'Hold inne for å låse opp';
+
+            if (wasHolding && showHintOnTap && (performance.now() - unlockStartTime < UNLOCK_HOLD_MS)) {
+                showToast('Hold knappen inne et øyeblikk for å låse opp', 1600);
+            }
+        }
+
+        btnUnlock.addEventListener('touchstart', startUnlockHold, { passive: false });
+        btnUnlock.addEventListener('touchend', () => cancelUnlockHold(true));
+        btnUnlock.addEventListener('touchcancel', () => cancelUnlockHold(false));
+        btnUnlock.addEventListener('mousedown', startUnlockHold);
+        btnUnlock.addEventListener('mouseup', () => cancelUnlockHold(true));
+        btnUnlock.addEventListener('mouseleave', () => cancelUnlockHold(false));
+
+        // ==========================================
+        // 4. TOUCH- OG MUSEBEVEGELSER (FLYTT, ZOOM, ROTER)
+        // ==========================================
+        let gestureMode = 'none'; // 'none' | 'drag' | 'pinch'
+// ... existing code ... -->
